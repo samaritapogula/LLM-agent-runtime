@@ -64,3 +64,34 @@ def get_response(
             raise
 
     raise RuntimeError(f"Model call failed after {retries} retries.")
+
+def stream_response(
+    client: OpenAI,
+    model: str,
+    messages: list[dict],
+    max_tokens: int = 1024,
+    tools: list[dict] | None = None,
+):
+    """
+    Stream a text response token by token.
+
+    Yields:
+        str: chunks of text as they arrive.
+    """
+    kwargs = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "stream": True,
+    }
+
+    if tools:
+        kwargs["tools"] = tools
+
+    stream = client.chat.completions.create(**kwargs)
+
+    for chunk in stream:
+        delta = chunk.choices[0].delta
+
+        if delta.content:
+            yield delta.content
