@@ -1,68 +1,83 @@
-from __future__ import annotations
-
 import json
+import logging
 from datetime import datetime
 
-# Registry format:
-# {
-#   "tool_name": {
-#       "function": python_callable,
-#       "schema": openai_tool_schema
-#   }
-# }
-REGISTRY: dict[str, dict] = {}
+logger = logging.getLogger(__name__)
 
+# ---------------------------------------------------------------------------
+# Tool implementations
+# ---------------------------------------------------------------------------
 
-def tool(schema: dict):
-    """Decorator that registers a Python function as an LLM tool."""
-
-    def decorator(fn):
-        name = schema["function"]["name"]
-        REGISTRY[name] = {
-            "function": fn,
-            "schema": schema,
-        }
-        return fn
-
-    return decorator
-
-
-@tool(
-    {
-        "type": "function",
-        "function": {
-            "name": "get_current_time",
-            "description": "Return the current local date and time.",
-            "parameters": {
-                "type": "object",
-                "properties": {},
-                "required": [],
-            },
-        },
-    }
-)
 def get_current_time() -> str:
     """Return the current local date and time."""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+# ---------------------------------------------------------------------------
+# Registry
+# ---------------------------------------------------------------------------
+# Maps function name → (callable, OpenAI schema).
+# Adding a new tool = add one entry here.  Nothing else changes.
 
-def get_schemas() -> list[dict]:
-    """Return all registered tool schemas."""
-    return [entry["schema"] for entry in REGISTRY.values()]
+REGISTRY: dict[str, tuple] = {
+    "get_current_time": (
+        get_current_time,
+        {
+            "type": "function",
+            "function": {
+                "name": "get_current_time",
+                "description": "Return the current local date and time.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                },
+            },
+        },
+    ),
+}
 
 
+# ---------------------------------------------------------------------------
+# Public API used by agent.py
+# ---------------------------------------------------------------------------
 
-def execute(name: str, arguments: dict | str | None):
-    """Execute a registered tool by name."""
+def get_tool_schemas() -> list[dict]:
+    """Return all OpenAI-format tool schemas."""
+    return [schema for _, schema in REGISTRY.values()]
+
+
+def execute_tool(name: str, arguments_json: str) -> str:
+    """
+    Execute a registered tool and return its output as a string.
+
+    Arguments arrive from the model as a raw JSON string; we parse them here
+    so callers never have to think about it.  Unknown tools and bad JSON are
+    both caught and returned as error strings — the model will see the error
+    and can adjust its next response rather than crashing the runtime.
+    """
     if name not in REGISTRY:
-        raise ValueError(f"Unknown tool: {name}")
+        logger.warning("Unknown tool requested: %s", name)
+        return f"Error: unknown tool '{name}'."
 
-    fn = REGISTRY[name]["function"]
+    # Parse arguments — model occasionally emits malformed JSON.
+    try:
+        args: dict = json.loads(arguments_json) if arguments_json.strip() else {}
+    except json.JSONDecodeError as exc:
+        logger.warning("Malformed tool arguments for '%s': %s", name, exc)
+        return f"Error: could not parse arguments — {exc}"
 
-    if arguments is None:
-        arguments = {}
-    elif isinstance(arguments, str):
-        arguments = json.loads(arguments) if arguments.strip() else {}
+    fn, _ = REGISTRY[name]
 
-    return fn(**arguments)
+    try:
+        result = fn(**args)
+    except TypeError as exc:
+        # Wrong arguments passed by the model.
+        logger.warning("Tool '%s' called with wrong args: %s", name, exc)
+        return f"Error: {exc}"
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Tool '%s' raised an unexpected error", name)
+        return f"Error: {exc}"
+
+    # Guarantee a non-empty string — an empty tool result confuses models.
+    return str(result).strip() or "(no output)"
