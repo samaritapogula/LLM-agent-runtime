@@ -8,6 +8,21 @@ logger = logging.getLogger(__name__)
 # Tool implementations
 # ---------------------------------------------------------------------------
 
+def calculate(expression: str) -> str:
+    """
+    Safely evaluate a mathematical expression.
+    """
+    allowed_names = {
+        "__builtins__": {}
+    }
+
+    try:
+        result = eval(expression, allowed_names, {})
+        return str(result)
+    except Exception as e:
+        return f"Error: {e}"
+        
+        
 def get_current_time() -> str:
     """Return the current local date and time."""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -35,8 +50,29 @@ REGISTRY: dict[str, tuple] = {
             },
         },
     ),
-}
 
+
+    "calculate": (
+        calculate,
+        {
+            "type": "function",
+            "function": {
+                "name": "calculate",
+                "description": "Evaluate a mathematical expression.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "expression": {
+                            "type": "string",
+                            "description": "A mathematical expression such as '2    + 2' or '123 * 456'."
+                        }
+                    },
+                    "required": ["expression"],
+                },
+            },
+        },
+    ),
+}
 
 # ---------------------------------------------------------------------------
 # Public API used by agent.py
