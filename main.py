@@ -1,39 +1,85 @@
+# Replace your current main.py with this version.
+# This adds:
+# - --session <name> command line argument
+# - Automatic loading of saved sessions
+# - Automatic saving after each successful turn
+
+from __future__ import annotations
+
+import argparse
 import logging
 import sys
-
-
-
-logging.basicConfig(
-    level=logging.ERROR,
-    format="%(levelname)s: %(message)s"
-)
 
 from llm import load_config, create_client
 from agent import Agent
 from tools import get_tool_schemas
+from session import init_db, load_session, save_session
 
-# Change to WARNING so the tool-execution logs in agent.py are visible.
-# Switch back to logging.WARNING once tool calling is confirmed working.
-logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
+logging.basicConfig(
+    level=logging.WARNING,
+    format="%(levelname)s: %(message)s",
+)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="LLM Agent Runtime"
+    )
+
+    parser.add_argument(
+        "--session",
+        type=str,
+        help="Session name used to save and resume conversations",
+    )
+
+    return parser.parse_args()
 
 
 def main() -> None:
+    # Parse command line arguments
+    args = parse_args()
+
+    # Initialize SQLite database
+    init_db()
+
+    # Load configuration
     try:
         config = load_config()
     except ValueError as e:
         print(f"Configuration error: {e}")
         sys.exit(1)
 
-    client = create_client(config["api_key"], config["base_url"])
-    agent  = Agent(
+    # Create API client
+    client = create_client(
+        config["api_key"],
+        config["base_url"],
+    )
+
+    # Load saved session if requested
+    messages = None
+    if args.session:
+        messages = load_session(args.session)
+
+        if messages:
+            print(f"Loaded session: {args.session}\n")
+        else:
+            print(f"Starting new session: {args.session}\n")
+
+    # Create agent
+    agent = Agent(
         client=client,
         model=config["model"],
         max_tokens=config["max_tokens"],
         tools=get_tool_schemas(),
+        messages=messages,
     )
 
-    print("LLM Agent Runtime  |  'exit'/'quit' to stop, 'reset' to clear history.\n")
+    print("LLM Agent Runtime")
+    print("Commands:")
+    print("  exit / quit  - Stop the program")
+    print("  reset        - Clear conversation history\n")
 
+    # Main chat loop
     while True:
         try:
             user_input = input("You: ").strip()
@@ -43,16 +89,39 @@ def main() -> None:
 
         if not user_input:
             continue
-        if user_input.lower() in {"exit", "quit"}:
+
+        command = user_input.lower()
+
+        if command in {"exit", "quit"}:
             print("Assistant: Goodbye!")
             break
-        if user_input.lower() == "reset":
+
+        if command == "reset":
             agent.reset()
-            print("(History cleared)\n")
+
+            # Save cleared history
+            if args.session:
+                save_session(
+                    args.session,
+                    agent.messages,
+                )
+
+            print("(Conversation history cleared)\n")
             continue
 
         try:
-            print(f"Assistant: {agent.chat(user_input)}\n")
+            # Get assistant response
+            assistant_text = agent.chat(user_input)
+
+            # Save session after successful turn
+            if args.session:
+                save_session(
+                    args.session,
+                    agent.messages,
+                )
+
+            print(f"Assistant: {assistant_text}\n")
+
         except Exception as e:
             logging.exception("Unexpected error")
             print(f"Error: {e}\n")
