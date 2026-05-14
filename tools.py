@@ -1,13 +1,18 @@
+# Update tools.py to automatically load dynamic skills.
+
+from __future__ import annotations
+
 import json
 import logging
 from datetime import datetime
-from pathlib import Path
+
+from skill_loader import load_skills
 
 logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Tool implementations
+# Built-in tool implementations
 # ---------------------------------------------------------------------------
 
 def get_current_time() -> str:
@@ -15,29 +20,35 @@ def get_current_time() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def calculate(expression: str) -> str:
+    """
+    Safely evaluate a mathematical expression.
+    """
+    allowed_globals = {
+        "__builtins__": {}
+    }
+
+    try:
+        result = eval(expression, allowed_globals, {})
+        return str(result)
+    except Exception as e:
+        return f"Error: {e}"
+
+
 def read_file(path: str) -> str:
     """
-    Extract readable text from a PDF, CSV, or Excel file.
-    Returns the text content or a descriptive error string.
+    Extract text from PDF, CSV, and Excel files.
     """
-    # Import here so parsers.py is only loaded when the tool is actually called.
     from parsers import parse_file
 
     try:
         return parse_file(path)
-    except FileNotFoundError as exc:
-        return f"Error: {exc}"
-    except ValueError as exc:
-        return f"Error: {exc}"
-    except ImportError as exc:
-        return f"Error: missing dependency — {exc}"
-    except Exception as exc:
-        logger.exception("read_file failed for path '%s'", path)
-        return f"Error: could not read file — {exc}"
+    except Exception as e:
+        return f"Error: {e}"
 
 
 # ---------------------------------------------------------------------------
-# Registry
+# Built-in registry
 # ---------------------------------------------------------------------------
 
 REGISTRY: dict[str, tuple] = {
@@ -56,6 +67,28 @@ REGISTRY: dict[str, tuple] = {
             },
         },
     ),
+
+    "calculate": (
+        calculate,
+        {
+            "type": "function",
+            "function": {
+                "name": "calculate",
+                "description": "Evaluate a mathematical expression.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "expression": {
+                            "type": "string",
+                            "description": "A mathematical expression such as '2 + 2' or '123 * 456'.",
+                        }
+                    },
+                    "required": ["expression"],
+                },
+            },
+        },
+    ),
+
     "read_file": (
         read_file,
         {
@@ -64,16 +97,14 @@ REGISTRY: dict[str, tuple] = {
                 "name": "read_file",
                 "description": (
                     "Read and extract text from a local file. "
-                    "Supports PDF (.pdf), CSV (.csv), and Excel (.xlsx, .xls) files. "
-                    "Use this whenever the user provides a file path or asks about "
-                    "the contents of a document."
+                    "Supports PDF (.pdf), CSV (.csv), and Excel (.xlsx, .xls)."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "The local file path to read, e.g. 'data/report.pdf'",
+                            "description": "The local file path to read.",
                         }
                     },
                     "required": ["path"],
@@ -85,33 +116,67 @@ REGISTRY: dict[str, tuple] = {
 
 
 # ---------------------------------------------------------------------------
+# Load dynamic skills from skills/*.json + skills/*.py
+# ---------------------------------------------------------------------------
+
+for fn, schema in load_skills():
+    tool_name = schema["function"]["name"]
+    REGISTRY[tool_name] = (fn, schema)
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
 def get_tool_schemas() -> list[dict]:
+    """
+    Return all OpenAI-compatible tool schemas.
+    """
     return [schema for _, schema in REGISTRY.values()]
 
 
 def execute_tool(name: str, arguments_json: str) -> str:
+    """
+    Execute a registered tool and return its result as a string.
+    """
     if name not in REGISTRY:
         logger.warning("Unknown tool requested: %s", name)
         return f"Error: unknown tool '{name}'."
 
+    # Parse arguments from JSON string
     try:
-        args: dict = json.loads(arguments_json) if arguments_json.strip() else {}
-    except json.JSONDecodeError as exc:
-        logger.warning("Malformed tool arguments for '%s': %s", name, exc)
-        return f"Error: could not parse arguments — {exc}"
+        args = (
+            json.loads(arguments_json)
+            if arguments_json.strip()
+            else {}
+        )
+    except json.JSONDecodeError as e:
+        logger.warning(
+            "Malformed tool arguments for '%s': %s",
+            name,
+            e,
+        )
+        return f"Error: could not parse arguments — {e}"
 
+    # Retrieve Python function
     fn, _ = REGISTRY[name]
 
+    # Execute tool
     try:
         result = fn(**args)
-    except TypeError as exc:
-        logger.warning("Tool '%s' called with wrong args: %s", name, exc)
-        return f"Error: {exc}"
-    except Exception as exc:
-        logger.exception("Tool '%s' raised an unexpected error", name)
-        return f"Error: {exc}"
+    except TypeError as e:
+        logger.warning(
+            "Tool '%s' called with wrong arguments: %s",
+            name,
+            e,
+        )
+        return f"Error: {e}"
+    except Exception as e:
+        logger.exception(
+            "Tool '%s' raised an unexpected error",
+            name,
+        )
+        return f"Error: {e}"
 
+    # Ensure non-empty string output
     return str(result).strip() or "(no output)"

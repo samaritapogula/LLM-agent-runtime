@@ -1,0 +1,43 @@
+
+
+{
+
+  "type": "function",
+
+  "function": {
+
+    "name": "get_random_number",
+
+    "description": "Return a random integer between a minimum and maximum value.",
+
+    "parameters": {
+
+      "type": "object",
+
+      "properties": {
+
+        "minimum": {
+
+          "type": "integer",
+
+          "description": "The smallest allowed value."
+
+        },
+
+        "maximum": {
+
+          "type": "integer",
+
+          "description": "The largest allowed value."
+
+        }
+
+      },
+
+      "required": ["minimum", "maximum"]
+
+    }
+
+  }
+
+}
