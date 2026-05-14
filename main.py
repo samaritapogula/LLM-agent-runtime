@@ -19,6 +19,18 @@ client = OpenAI(
     }
 )
 
+messages = [
+    {
+        "role": "system",
+        "content": (
+            "You are a helpful assistant. "
+            "Always use the conversation history to answer follow-up questions."
+        )
+    }
+]
+
+#conversation = ""
+
 print("LLM Agent Runtime")
 print("Type 'exit' or 'quit' to stop.\n")
 
@@ -32,14 +44,31 @@ while True:
     if user_input.lower() in {"exit", "quit"}:
         print("Assistant: Goodbye!")
         break
-
+        
+    messages.append({
+        "role": "user",
+        "content": user_input
+    })
+    
+#    conversation += f"User: {user_input}\nAssistant: "
+    
     try:
-        response = client.responses.create(
-            model="openrouter/auto",
-            input=user_input
+        response = client.chat.completions.create(
+            model="openai/gpt-4.1-mini",
+            messages=messages,
+            max_tokens=300
         )
 
-        print(f"Assistant: {response.output_text}\n")
+        assistant_text = response.choices[0].message.content.strip()
+        
+        print(f"Assistant: {assistant_text}\n")
 
+#        conversation += assistant_text + "\n"
+        
+        messages.append({
+            "role": "assistant",
+            "content": assistant_text
+        })
+        
     except Exception as e:
         print(f"Error: {e}\n")
