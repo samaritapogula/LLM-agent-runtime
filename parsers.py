@@ -2,9 +2,8 @@
 parsers.py — extract plain text from PDF, CSV, and Excel files.
 
 Public API:
-    parse_file(path: str) -> str
-
-All functions return plain text.  Callers do not need to know the file type.
+    parse_file(path: str) -> str          — truncated to MAX_CHARS (for read_file tool)
+    parse_file_full(path: str) -> str     — full text (for document_search)
 """
 
 from __future__ import annotations
@@ -15,47 +14,57 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# Characters kept per file.  Keeps the text inside typical LLM context limits.
-MAX_CHARS = 8_000
+MAX_CHARS = 20_000
 
 
 # ---------------------------------------------------------------------------
-# Public entry point
+# Public entry points
 # ---------------------------------------------------------------------------
 
 def parse_file(path: str) -> str:
     """
-    Detect the file type by extension and extract readable text.
-
-    Raises:
-        FileNotFoundError  — path does not exist
-        ValueError         — unsupported or unreadable file
+    Extract text and truncate to MAX_CHARS.
+    Used by the read_file tool for small-to-medium files.
     """
+    text = _extract(path)
+    return _truncate(text, path)
+
+
+def parse_file_full(path: str) -> str:
+    """
+    Extract the complete text of a file with no truncation.
+    Used by document_search so TF-IDF can rank across the whole document.
+    """
+    return _extract(path)
+
+
+# ---------------------------------------------------------------------------
+# Internal dispatcher
+# ---------------------------------------------------------------------------
+
+def _extract(path: str) -> str:
     p = Path(path)
 
     if not p.exists():
         raise FileNotFoundError(f"File not found: {path}")
-
     if p.stat().st_size == 0:
         raise ValueError(f"File is empty: {path}")
 
     ext = p.suffix.lower()
-
-    parsers = {
+    dispatch = {
         ".pdf":  _parse_pdf,
         ".csv":  _parse_csv,
         ".xlsx": _parse_excel,
         ".xls":  _parse_excel,
     }
 
-    if ext not in parsers:
+    if ext not in dispatch:
         raise ValueError(
             f"Unsupported file type '{ext}'. "
-            f"Supported: {', '.join(parsers)}"
+            f"Supported: {', '.join(dispatch)}"
         )
 
-    text = parsers[ext](p)
-    return _truncate(text, path)
+    return dispatch[ext](p)
 
 
 # ---------------------------------------------------------------------------
@@ -66,13 +75,14 @@ def _parse_pdf(path: Path) -> str:
     try:
         import pdfplumber
     except ImportError:
-        raise ImportError("pdfplumber is required for PDF parsing. Run: pip install pdfplumber")
+        raise ImportError(
+            "pdfplumber is required for PDF parsing. Run: pip install pdfplumber"
+        )
 
     try:
         with pdfplumber.open(path) as pdf:
             if not pdf.pages:
                 raise ValueError(f"PDF has no pages: {path}")
-
             parts: list[str] = []
             for i, page in enumerate(pdf.pages, start=1):
                 text = page.extract_text() or ""
@@ -80,8 +90,10 @@ def _parse_pdf(path: Path) -> str:
                     parts.append(f"--- Page {i} ---\n{text.strip()}")
 
         if not parts:
-            raise ValueError(f"PDF contains no extractable text (may be scanned/image-only): {path}")
-
+            raise ValueError(
+                f"PDF contains no extractable text "
+                f"(may be scanned/image-only): {path}"
+            )
         return "\n\n".join(parts)
 
     except (ValueError, ImportError):
@@ -91,7 +103,6 @@ def _parse_pdf(path: Path) -> str:
 
 
 def _parse_csv(path: Path) -> str:
-    # Try pandas first (better encoding handling); fall back to stdlib csv.
     try:
         return _parse_csv_pandas(path)
     except ImportError:
@@ -100,10 +111,9 @@ def _parse_csv(path: Path) -> str:
 
 
 def _parse_csv_pandas(path: Path) -> str:
-    import pandas as pd  # noqa: PLC0415
+    import pandas as pd
 
     try:
-        # engine="python" handles more delimiter edge cases than the C engine.
         df = pd.read_csv(path, engine="python")
     except pd.errors.EmptyDataError:
         raise ValueError(f"CSV file is empty or has no columns: {path}")
@@ -114,15 +124,13 @@ def _parse_csv_pandas(path: Path) -> str:
         raise ValueError(f"CSV has no data rows: {path}")
 
     rows, cols = df.shape
-    header = f"CSV: {rows} rows × {cols} columns\n\n"
-    return header + df.to_string(index=False)
+    return f"CSV: {rows} rows × {cols} columns\n\n" + df.to_string(index=False)
 
 
 def _parse_csv_stdlib(path: Path) -> str:
     try:
         with open(path, newline="", encoding="utf-8", errors="replace") as f:
-            reader = csv.reader(f)
-            rows = list(reader)
+            rows = list(csv.reader(f))
     except Exception as exc:
         raise ValueError(f"Could not read CSV '{path}': {exc}") from exc
 
@@ -130,15 +138,25 @@ def _parse_csv_stdlib(path: Path) -> str:
         raise ValueError(f"CSV file is empty: {path}")
 
     lines = [",".join(row) for row in rows]
-    header = f"CSV: {len(rows) - 1} rows × {len(rows[0])} columns\n\n"
-    return header + "\n".join(lines)
+    return f"CSV: {len(rows) - 1} rows × {len(rows[0])} columns\n\n" + "\n".join(lines)
 
 
 def _parse_excel(path: Path) -> str:
+    ext = path.suffix.lower()
+
+    # .xls requires xlrd; .xlsx uses openpyxl
+    if ext == ".xls":
+        return _parse_excel_xls(path)
+    return _parse_excel_xlsx(path)
+
+
+def _parse_excel_xlsx(path: Path) -> str:
     try:
         import openpyxl
     except ImportError:
-        raise ImportError("openpyxl is required for Excel parsing. Run: pip install openpyxl")
+        raise ImportError(
+            "openpyxl is required for .xlsx parsing. Run: pip install openpyxl"
+        )
 
     try:
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
@@ -146,18 +164,13 @@ def _parse_excel(path: Path) -> str:
         raise ValueError(f"Could not open Excel file '{path}': {exc}") from exc
 
     parts: list[str] = []
-
     for sheet_name in wb.sheetnames:
         ws = wb[sheet_name]
         rows = list(ws.iter_rows(values_only=True))
-
-        # Strip trailing all-None rows (common in large Excel files)
         while rows and all(cell is None for cell in rows[-1]):
             rows.pop()
-
         if not rows:
             continue
-
         lines = [
             "\t".join("" if cell is None else str(cell) for cell in row)
             for row in rows
@@ -165,11 +178,27 @@ def _parse_excel(path: Path) -> str:
         parts.append(f"--- Sheet: {sheet_name} ---\n" + "\n".join(lines))
 
     wb.close()
-
     if not parts:
         raise ValueError(f"Excel file has no data in any sheet: {path}")
-
     return "\n\n".join(parts)
+
+
+def _parse_excel_xls(path: Path) -> str:
+    try:
+        import pandas as pd
+        sheets = pd.read_excel(path, sheet_name=None, engine="xlrd")
+        parts = [
+            f"--- Sheet: {name} ---\n{df.to_string(index=False)}"
+            for name, df in sheets.items()
+        ]
+        if not parts:
+            raise ValueError(f"Excel file has no data in any sheet: {path}")
+        return "\n\n".join(parts)
+    except ImportError:
+        raise ImportError(
+            "pandas and xlrd are required for .xls parsing. "
+            "Run: pip install pandas xlrd"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -177,13 +206,12 @@ def _parse_excel(path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 def _truncate(text: str, path: str) -> str:
-    """Trim to MAX_CHARS and append a clear notice if truncated."""
     if len(text) <= MAX_CHARS:
         return text
-
     logger.warning("File '%s' truncated to %d characters.", path, MAX_CHARS)
     notice = (
         f"\n\n[Document truncated: showing first {MAX_CHARS:,} of "
-        f"{len(text):,} characters. Ask about a specific section for more detail.]"
+        f"{len(text):,} characters. "
+        f"Use search_document for targeted questions about this file.]"
     )
     return text[:MAX_CHARS] + notice

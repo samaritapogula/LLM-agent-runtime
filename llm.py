@@ -13,9 +13,10 @@ def load_config() -> dict:
 
     api_key   = os.getenv("OPENROUTER_API_KEY", "").strip()
     base_url  = os.getenv("OPENROUTER_BASE_URL", "").strip()
-    model     = os.getenv("OPENROUTER_MODEL", "openai/gpt-4.1-mini")
+    model     = os.getenv("OPENROUTER_MODEL", "").strip()
     max_tokens = int(os.getenv("OPENROUTER_MAX_TOKENS", "1024"))
-
+    print("OPENROUTER_MAX_TOKENS =", max_tokens)
+    
     if not api_key:
         raise ValueError("OPENROUTER_API_KEY is not set in .env")
     if not base_url:
@@ -53,6 +54,7 @@ def get_response(
 
     for attempt in range(retries):
         try:
+            
             response = client.chat.completions.create(**kwargs)
             return response.choices[0].message
         except RateLimitError:

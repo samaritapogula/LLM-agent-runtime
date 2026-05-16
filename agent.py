@@ -1,6 +1,3 @@
-# Replace your current agent.py with this version.
-# This adds optional support for loading and saving sessions.
-
 from __future__ import annotations
 
 import logging
@@ -10,53 +7,38 @@ from tools import execute_tool
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = (
-    "You are a helpful assistant. "
-    "Always use the conversation history to answer follow-up questions. "
-    "You have access to tools. "
-    "For any question about the current date, time, or other real-time information, "
-    "you MUST call the appropriate tool and never answer from memory."
-)
+SYSTEM_PROMPT = """You are a helpful assistant with access to tools.
+
+DOCUMENT RULES (follow exactly):
+- When the user mentions a PDF file or asks a question about a document, ALWAYS call search_document(path, query) first.
+- The query should describe the specific information you need, e.g. "total net sales 2025" or "gross margin by product".
+- Do NOT call read_file for PDFs — it only returns the beginning of the file and will not contain the answer.
+- If the first search gives you the answer, respond immediately. Do not search again.
+- If the first search does not contain the answer, try ONE more search with a different, more specific query.
+- After at most two searches, give the best answer you can from what you found.
+
+OTHER RULES:
+- For current date or time, use get_current_time.
+- For arithmetic, use calculate.
+- For CSV or Excel files (not PDF), use read_file.
+- Never repeat the same tool call with the same arguments.
+"""
 
 MAX_HISTORY_TURNS = 20
-MAX_TOOL_ITERATIONS = 5
+MAX_TOOL_ITERATIONS = 6
 
 
 class Agent:
-    def __init__(
-        self,
-        client,
-        model,
-        max_tokens=1024,
-        tools=None,
-        messages=None,  # Loaded session history (optional)
-    ):
+    def __init__(self, client, model, max_tokens=800, tools=None, messages=None):
         self.client = client
         self.model = model
         self.max_tokens = max_tokens
         self.tools = tools
-
-        # If a saved session was provided, use it.
-        # Otherwise start with the default system prompt.
-        if messages:
-            self.messages = messages
-        else:
-            self.messages = [
-                {
-                    "role": "system",
-                    "content": SYSTEM_PROMPT,
-                }
-            ]
+        self.messages = messages or [{"role": "system", "content": SYSTEM_PROMPT}]
 
     def chat(self, user_input: str) -> str:
         snapshot = list(self.messages)
-        self.messages.append(
-            {
-                "role": "user",
-                "content": user_input,
-            }
-        )
-
+        self.messages.append({"role": "user", "content": user_input})
         try:
             return self._run_loop()
         except Exception:
@@ -67,7 +49,9 @@ class Agent:
         self.messages = [self.messages[0]]
 
     def _run_loop(self) -> str:
-        for _ in range(MAX_TOOL_ITERATIONS):
+        seen_calls: set[tuple[str, str]] = set()
+
+        for iteration in range(MAX_TOOL_ITERATIONS):
             response_msg = get_response(
                 self.client,
                 self.model,
@@ -76,71 +60,100 @@ class Agent:
                 self.tools,
             )
 
-            if not getattr(response_msg, "tool_calls", None):
+            tool_calls = getattr(response_msg, "tool_calls", None)
+            if not tool_calls:
                 return self._finish(response_msg)
 
-            self._execute_tool_calls(response_msg)
+            # Split into new vs duplicate calls
+            new_calls, skipped = [], []
+            for tc in tool_calls:
+                key = (tc.function.name, tc.function.arguments)
+                if key in seen_calls:
+                    skipped.append(tc.function.name)
+                else:
+                    seen_calls.add(key)
+                    new_calls.append(tc)
 
-        final_msg = get_response(
-            self.client,
-            self.model,
-            self.messages,
-            self.max_tokens,
-            tools=None,
-        )
-        return self._finish(final_msg)
+            if skipped:
+                logger.warning("Skipping duplicate tool calls: %s", skipped)
 
-    def _execute_tool_calls(self, response_msg) -> None:
-        self.messages.append(
-            {
-                "role": "assistant",
-                "content": response_msg.content,
-                "tool_calls": [
-                    {
-                        "id": tc.id,
-                        "type": tc.type,
-                        "function": {
-                            "name": tc.function.name,
-                            "arguments": tc.function.arguments,
-                        },
-                    }
-                    for tc in response_msg.tool_calls
-                ],
-            }
-        )
+            if not new_calls:
+                # All calls are duplicates — force a final text answer
+                logger.warning("All tool calls are duplicates. Forcing final answer.")
+                self.messages.append({
+                    "role": "user",
+                    "content": (
+                        "[System: You already called these tools with the same arguments. "
+                        "Please answer now using the information already retrieved.]"
+                    ),
+                })
+                final = get_response(
+                    self.client, self.model, self.messages, self.max_tokens, tools=None
+                )
+                return self._finish(final)
 
-        for tc in response_msg.tool_calls:
-            result = execute_tool(
-                tc.function.name,
-                tc.function.arguments,
+            logger.warning(
+                "Iteration %d: executing %d tool call(s).",
+                iteration + 1,
+                len(new_calls),
             )
+            self._execute_tool_calls(response_msg, new_calls)
 
-            self.messages.append(
+        logger.warning("Iteration cap reached. Forcing final answer without tools.")
+        final = get_response(
+            self.client, self.model, self.messages, self.max_tokens, tools=None
+        )
+        return self._finish(final)
+
+    def _execute_tool_calls(self, response_msg, calls: list) -> None:
+        # Append the assistant message with only the calls we are executing
+        self.messages.append({
+            "role": "assistant",
+            "content": response_msg.content,
+            "tool_calls": [
                 {
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": result,
+                    "id": tc.id,
+                    "type": tc.type,
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments,
+                    },
                 }
+                for tc in calls
+            ],
+        })
+
+        for tc in calls:
+            result = execute_tool(tc.function.name, tc.function.arguments)
+            logger.warning(
+                "Tool '%s' → %d chars returned.", tc.function.name, len(result)
             )
+            self.messages.append({
+                "role": "tool",
+                "tool_call_id": tc.id,
+                "content": result,
+            })
 
     def _finish(self, response_msg) -> str:
         text = (response_msg.content or "").strip()
-
-        self.messages.append(
-            {
-                "role": "assistant",
-                "content": text,
-            }
-        )
-
+        self.messages.append({"role": "assistant", "content": text})
         self._trim_history()
         return text
 
     def _trim_history(self) -> None:
+        """
+        Keep history within MAX_HISTORY_TURNS pairs.
+        Never split a tool sequence (assistant+tool_calls must precede tool results).
+        """
         system = self.messages[:1]
         turns = self.messages[1:]
 
-        if len(turns) > MAX_HISTORY_TURNS * 2:
-            turns = turns[-(MAX_HISTORY_TURNS * 2):]
+        if len(turns) <= MAX_HISTORY_TURNS * 2:
+            return
 
-        self.messages = system + turns
+        target = turns[-(MAX_HISTORY_TURNS * 2):]
+        # Walk forward past any orphaned tool-result messages
+        while target and target[0].get("role") == "tool":
+            target = target[1:]
+
+        self.messages = system + target
