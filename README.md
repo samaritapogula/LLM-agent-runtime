@@ -114,14 +114,14 @@ cp .env.example .env
 OPENROUTER_API_KEY=your_api_key_here
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 OPENROUTER_MODEL=openai/gpt-4.1-mini
-OPENROUTER_MAX_TOKENS=800
+OPENROUTER_MAX_TOKENS=100
 ```
 
 Get a free API key at https://openrouter.ai.
 
 **Recommended model:** `openai/gpt-4.1-mini` — reliable tool-calling, low cost. Any OpenRouter-compatible model works; switch via `.env` without touching code.
 
-**Token budget:** Keep `OPENROUTER_MAX_TOKENS` at 800 or below for free-tier accounts. The document search system returns at most 4,000 characters per tool call, well within typical context limits.
+**Token budget:** Keep `OPENROUTER_MAX_TOKENS` at 100 or below for free-tier accounts. The document search system returns at most 4,000 characters per tool call, well within typical context limits.
 
 ---
 
