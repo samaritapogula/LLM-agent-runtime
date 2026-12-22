@@ -58,6 +58,18 @@ def main() -> None:
         print("\n".join(sorted(m.id for m in client.models.list())))
         return
     calls = {"n": 0}
+    tokens = {"in": 0, "out": 0}
+    create = client.chat.completions.create
+
+    def counting_create(**kw):  # read token usage the API already reports
+        r = create(**kw)
+        u = getattr(r, "usage", None)
+        if u:
+            tokens["in"] += u.prompt_tokens or 0
+            tokens["out"] += u.completion_tokens or 0
+        return r
+
+    client.chat.completions.create = counting_create
     real = llm.get_response
 
     def counted(*a, **k):
@@ -89,14 +101,17 @@ def main() -> None:
             break
 
     n = len(rows)
-    out = [f"# Evaluation results\n\nModel: `{cfg['model']}` · {n} questions · {calls['n']} model calls\n",
+    per_q = (tokens["in"] + tokens["out"]) / max(n, 1)
+    out = [f"# Evaluation results\n\nModel: `{cfg['model']}` · {n} questions · {calls['n']} model calls · "
+           f"{tokens['in']:,} input + {tokens['out']:,} output tokens (~{per_q:,.0f} per question)\n",
            f"- Right tool: **{tool_hits}/{n}**\n- Right answer: **{ans_hits}/{n}**\n",
            "| Case | Tools called | Tool | Answer | Model calls | Answer (start) |",
            "|---|---|---|---|---|---|", *rows]
     name = re.sub(r"[^A-Za-z0-9.-]+", "_", cfg["model"])
     (HERE / f"results_{name}.md").write_text("\n".join(out) + "\n")
     (HERE / f"answers_{name}.json").write_text(json.dumps(full, indent=1, ensure_ascii=False) + "\n")
-    print(f"\nRight tool {tool_hits}/{n}, right answer {ans_hits}/{n}, {calls['n']} model calls.")
+    print(f"\nRight tool {tool_hits}/{n}, right answer {ans_hits}/{n}, {calls['n']} model calls, "
+          f"~{per_q:,.0f} tokens per question.")
 
 
 if __name__ == "__main__":

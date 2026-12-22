@@ -1,5 +1,7 @@
 # LLM Agent Runtime
 
+[![tests](https://github.com/samaritapogula/LLM-agent-runtime/actions/workflows/tests.yml/badge.svg)](https://github.com/samaritapogula/LLM-agent-runtime/actions/workflows/tests.yml)
+
 A minimal AI agent runtime built from scratch in Python.
 No LangChain, no AutoGen, no agent frameworks of any kind.
 
@@ -394,17 +396,24 @@ Without a cap, a misbehaving model could loop indefinitely. When the cap is hit,
 
 ## Evaluation
 
-Measured on 11 fixed questions (`evaluation/cases.json`) with a real model, `gemini-3.5-flash-lite` on Google AI Studio's free tier:
+Measured on 30 fixed questions (`evaluation/cases.json`) with a real model, `gemini-3.5-flash-lite` on Google AI Studio's free tier:
 
 | Metric | Result |
 |---|---|
-| Right tool chosen | **11/11** |
-| Right answer | **11/11** |
-| Model calls | 21 in total (1–3 per question) |
+| Right tool chosen | **30/30** |
+| Right answer | **29/30** (same score on two separate runs) |
+| Model calls | 72 in total (1–5 per question) |
 
-The questions cover the clock, arithmetic, both CSV files, three figures from Apple's 2025 10-K (iPhone net sales $209,586M, net income, total net sales $416,161M), the dynamic random-number skill, a question that needs no tool, and an attempt to read `/etc/passwd`. Full table: [`evaluation/results_gemini-3.5-flash-lite.md`](evaluation/results_gemini-3.5-flash-lite.md).
+The questions cover:
 
-Reproduce it for free (the run stops itself after 60 model calls):
+- **Direct lookups:** the clock, arithmetic, both CSV files, and figures from Apple's 2025 10-K (iPhone net sales $209,586M, total net sales $416,161M, net income, R&D, Greater China, headcount, Services margin).
+- **Reworded questions**, e.g. "How much money did Apple make selling Macs in FY25?"
+- **Multi-step questions** that chain a lookup with calculations, e.g. iPhone's share of total sales (50.4%), net income growth (19.5%), the company with the lowest profit margin.
+- **Robustness:** a question the report cannot answer, a question that needs no tool, and two attempts to read files outside the sandbox.
+
+The one miss differed between runs (once the 2021–2025 average, once the year with the biggest revenue drop): both are arithmetic slips by the model on multi-step questions, while tool selection was perfect in every run. Full table: [`evaluation/results_gemini-3.5-flash-lite.md`](evaluation/results_gemini-3.5-flash-lite.md).
+
+Reproduce it for free (the run stops itself after 150 model calls, and reports token usage per question):
 
 ```bash
 # .env
@@ -417,7 +426,19 @@ python -m evaluation.run
 
 The first run surfaced a real compatibility bug: Gemini 3 attaches a "thought signature" to each tool call and rejects the next request if it is not sent back. The agent now returns tool calls unchanged, which also keeps it working with OpenAI models.
 
-**Scope:** 11 questions on one model is a smoke test, not a benchmark. Next steps: a larger set with paraphrased and multi-step questions, and the same set on a second model.
+### Retrieval on its own (no model)
+
+`python -m evaluation.retrieval` checks whether `search_document` returns the section that contains the answer, for 22 queries on the 10-K. It needs no API key and runs in CI on every push.
+
+| Query type | Answer in top 1 | Answer in top 3 |
+|---|---|---|
+| Wording that matches the report (18) | 15/18 | **18/18** |
+| Synonyms, e.g. "staff headcount", "R&D spending" (4) | 0/4 | 0/4 |
+| **All (22)** | **15/22 (68%)** | **18/22 (82%)**, MRR 0.74 |
+
+This shows exactly where TF-IDF stops: it is reliable when the query shares words with the document and blind to synonyms. In the full agent the model covers much of that gap by rewriting the user's question into report wording before searching (e.g. "money from Macs in FY25" was answered correctly end to end). Embedding-based retrieval is the natural next step, and this benchmark is ready to measure it. Full table: [`evaluation/retrieval_results.md`](evaluation/retrieval_results.md).
+
+**Next steps:** repeat runs to report a range, and the same set on a second model.
 
 ---
 
