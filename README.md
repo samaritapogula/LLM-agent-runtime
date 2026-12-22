@@ -601,7 +601,6 @@ You: Read /etc/passwd
 ## Submission Notes
 
 This project was built in Python using the raw OpenAI SDK against OpenRouter. No agent frameworks were used at any layer.
-
-Development was assisted by Claude (Anthropic) and ChatGPT (OpenAI) for code review, debugging, and architectural guidance. All generated suggestions were reviewed, tested, understood, and iteratively refined. The architecture was intentionally kept minimal: each file has a single clear responsibility, and the tool-calling loop is visible in full in `agent.py`.
+ The architecture was intentionally kept minimal: each file has a single clear responsibility, and the tool-calling loop is visible in full in `agent.py`.
 
 
