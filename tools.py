@@ -2,12 +2,31 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import datetime
+from pathlib import Path
 
 from document_search import search_file
 from skill_loader import load_skills  
 
 logger = logging.getLogger(__name__)
+
+
+ROOT = Path(__file__).resolve().parent
+# The agent may only open documents inside this folder (prompt-injection guard).
+FILES_DIR = Path(os.getenv("AGENT_FILES_DIR", ROOT / "sample_files")).resolve()
+
+
+def _safe_path(path: str) -> str:
+    """Resolve a user/model-supplied path and refuse anything outside FILES_DIR."""
+    p = Path(path).expanduser()
+    if not p.is_absolute():
+        # Accept both "sample_files/x.pdf" and bare "x.pdf".
+        p = ROOT / p if (ROOT / p).exists() else FILES_DIR / p
+    p = p.resolve()
+    if not p.is_relative_to(FILES_DIR):
+        raise PermissionError(f"access denied: files must be inside {FILES_DIR}")
+    return str(p)
 
 
 # ---------------------------------------------------------------------------
@@ -48,7 +67,7 @@ def read_file(path: str) -> str:
     """
     from parsers import parse_file
     try:
-        return parse_file(path)
+        return parse_file(_safe_path(path))
     except Exception as e:
         return f"Error: {e}"
 
@@ -59,7 +78,7 @@ def search_document(path: str, query: str, max_chunks: int = 3) -> str:
     Always use this for PDFs and any question about document contents.
     """
     try:
-        return search_file(path, query, max_chunks)
+        return search_file(_safe_path(path), query, max_chunks)
     except Exception as e:
         return f"Error: {e}"
 
