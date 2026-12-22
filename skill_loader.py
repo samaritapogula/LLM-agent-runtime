@@ -14,7 +14,8 @@ def load_skills(skills_dir: str = "skills") -> list[tuple]:
     """
     loaded = []
 
-    path = Path(skills_dir)
+    # Relative to this file, so the app works from any working directory.
+    path = Path(__file__).resolve().parent / skills_dir
 
     if not path.exists():
         return loaded

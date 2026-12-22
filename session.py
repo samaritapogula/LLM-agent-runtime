@@ -9,7 +9,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path("sessions.db")
+DB_PATH = Path(__file__).resolve().parent / "sessions.db"
 
 
 def init_db() -> None:
