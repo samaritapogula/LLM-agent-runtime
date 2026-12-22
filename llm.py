@@ -3,7 +3,7 @@ import os
 import time
 
 from dotenv import load_dotenv
-from openai import OpenAI, RateLimitError, APIStatusError
+from openai import OpenAI, RateLimitError, APIStatusError, APIConnectionError
 
 logger = logging.getLogger(__name__)
 
@@ -15,12 +15,12 @@ def load_config() -> dict:
     base_url  = os.getenv("OPENROUTER_BASE_URL", "").strip()
     model     = os.getenv("OPENROUTER_MODEL", "").strip()
     max_tokens = int(os.getenv("OPENROUTER_MAX_TOKENS", "1024"))
-    print("OPENROUTER_MAX_TOKENS =", max_tokens)
-    
     if not api_key:
         raise ValueError("OPENROUTER_API_KEY is not set in .env")
     if not base_url:
         raise ValueError("OPENROUTER_BASE_URL is not set in .env")
+    if not model:
+        raise ValueError("OPENROUTER_MODEL is not set in .env")
 
     return {"api_key": api_key, "base_url": base_url, "model": model, "max_tokens": max_tokens}
 
@@ -54,46 +54,14 @@ def get_response(
 
     for attempt in range(retries):
         try:
-            
             response = client.chat.completions.create(**kwargs)
             return response.choices[0].message
-        except RateLimitError:
+        except (RateLimitError, APIConnectionError) as e:  # timeouts are APIConnectionError too
             wait = 2 ** attempt
-            logger.warning("Rate limited. Retrying in %ds…", wait)
+            logger.warning("%s. Retrying in %ds…", type(e).__name__, wait)
             time.sleep(wait)
         except APIStatusError as e:
             logger.error("API error %s: %s", e.status_code, e.message)
             raise
 
     raise RuntimeError(f"Model call failed after {retries} retries.")
-
-def stream_response(
-    client: OpenAI,
-    model: str,
-    messages: list[dict],
-    max_tokens: int = 1024,
-    tools: list[dict] | None = None,
-):
-    """
-    Stream a text response token by token.
-
-    Yields:
-        str: chunks of text as they arrive.
-    """
-    kwargs = {
-        "model": model,
-        "messages": messages,
-        "max_tokens": max_tokens,
-        "stream": True,
-    }
-
-    if tools:
-        kwargs["tools"] = tools
-
-    stream = client.chat.completions.create(**kwargs)
-
-    for chunk in stream:
-        delta = chunk.choices[0].delta
-
-        if delta.content:
-            yield delta.content
