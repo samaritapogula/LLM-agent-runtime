@@ -75,31 +75,32 @@ class Agent:
                     new_calls.append(tc)
 
             if skipped:
-                logger.warning("Skipping duplicate tool calls: %s", skipped)
+                logger.info("Skipping duplicate tool calls: %s", skipped)
 
             if not new_calls:
                 # All calls are duplicates — force a final text answer
-                logger.warning("All tool calls are duplicates. Forcing final answer.")
-                self.messages.append({
-                    "role": "user",
+                logger.info("All tool calls are duplicates. Forcing final answer.")
+                # Sent once, never stored: a fake user turn would be saved to the session.
+                nudge = {
+                    "role": "system",
                     "content": (
-                        "[System: You already called these tools with the same arguments. "
-                        "Please answer now using the information already retrieved.]"
+                        "You already called these tools with the same arguments. "
+                        "Answer now using the information already retrieved."
                     ),
-                })
+                }
                 final = get_response(
-                    self.client, self.model, self.messages, self.max_tokens, tools=None
+                    self.client, self.model, self.messages + [nudge], self.max_tokens, tools=None
                 )
                 return self._finish(final)
 
-            logger.warning(
+            logger.info(
                 "Iteration %d: executing %d tool call(s).",
                 iteration + 1,
                 len(new_calls),
             )
             self._execute_tool_calls(response_msg, new_calls)
 
-        logger.warning("Iteration cap reached. Forcing final answer without tools.")
+        logger.info("Iteration cap reached. Forcing final answer without tools.")
         final = get_response(
             self.client, self.model, self.messages, self.max_tokens, tools=None
         )
@@ -125,7 +126,7 @@ class Agent:
 
         for tc in calls:
             result = execute_tool(tc.function.name, tc.function.arguments)
-            logger.warning(
+            logger.info(
                 "Tool '%s' → %d chars returned.", tc.function.name, len(result)
             )
             self.messages.append({
