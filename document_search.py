@@ -8,6 +8,7 @@ Public API:
 from __future__ import annotations
 
 import logging
+import os
 import re
 from functools import lru_cache
 from typing import List
@@ -93,18 +94,23 @@ def split_into_chunks(text: str) -> List[str]:
 # Caching
 # ---------------------------------------------------------------------------
 
-@lru_cache(maxsize=16)
 def load_chunks(path: str) -> tuple:
+    """Return cached chunks; the file's mtime is part of the key so edits are picked up."""
+    return _load_chunks(path, os.path.getmtime(path))
+
+
+@lru_cache(maxsize=16)
+def _load_chunks(path: str, mtime: float) -> tuple:
     """
     Parse the file once and return chunks as a tuple (hashable for lru_cache).
     Cached per file path for the lifetime of the process.
     """
     from parsers import parse_file_full
 
-    logger.warning("Parsing and chunking '%s' (first call — will be cached).", path)
+    logger.info("Parsing and chunking '%s' (first call — will be cached).", path)
     text = parse_file_full(path)
     chunks = split_into_chunks(text)
-    logger.warning("'%s' split into %d chunks.", path, len(chunks))
+    logger.info("'%s' split into %d chunks.", path, len(chunks))
     return tuple(chunks)
 
 
@@ -143,10 +149,8 @@ def search_file(path: str, query: str, max_chunks: int = 3) -> str:
         matrix = vectorizer.fit_transform(corpus)
     except ValueError as e:
         # Fallback: vocabulary too small (e.g. all stop words)
-        logger.warning("TF-IDF failed (%s). Returning first %d chunks.", e, max_chunks)
-        return _format_chunks(
-            [(i, 0.0, chunks[i]) for i in range(min(max_chunks, len(chunks)))]
-        )
+        logger.info("TF-IDF failed (%s).", e)
+        return f"No section of the document matches '{query}'. Try a more specific query."
 
     query_vec = matrix[-1]
     chunk_vecs = matrix[:-1]
@@ -157,15 +161,14 @@ def search_file(path: str, query: str, max_chunks: int = 3) -> str:
     selected = []
     for idx, score in ranked[:max_chunks]:
         selected.append((idx, score, chunks[idx]))
-        logger.warning(
+        logger.info(
             "search_file: chunk %d selected (score=%.3f, len=%d)",
             idx, score, len(chunks[idx]),
         )
 
     if not selected or all(s == 0.0 for _, s, _ in selected):
-        # No relevant chunks found — return first chunks as fallback
-        logger.warning("No relevant chunks found for query '%s'. Returning first chunks.", query)
-        selected = [(i, 0.0, chunks[i]) for i in range(min(max_chunks, len(chunks)))]
+        # Say so instead of returning unrelated text the model might answer from.
+        return f"No section of the document matches '{query}'. Try different keywords."
 
     result = _format_chunks(selected)
 
