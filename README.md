@@ -78,6 +78,7 @@ LLM-agent-runtime/
 ├── tools.py             Tool registry, OpenAI schemas, execution dispatch
 ├── parsers.py           PDF / CSV / Excel text extraction (truncated + full)
 ├── document_search.py   TF-IDF chunked search for large documents
+├── runtime.py           Thread-pool runtime serving many sessions in parallel
 ├── session.py           SQLite save/load/list for conversation history
 ├── skill_loader.py      Dynamic tool discovery from skills/*.json + *.py
 ├── requirements.txt     Python dependencies (version ranges pinned)
@@ -420,12 +421,35 @@ The first run surfaced a real compatibility bug: Gemini 3 attaches a "thought si
 
 ---
 
+## Concurrent Runtime and Stress Test
+
+`runtime.py` serves many sessions at once from a thread pool. Each session has its own agent and history; requests for different sessions run in parallel, requests for the same session run one at a time in order (a per-session lock), and every finished turn is saved to SQLite.
+
+```python
+from runtime import Runtime
+rt = Runtime(client, model, workers=32)
+reply = rt.submit("alice", "What is 6 * 7?").result()
+```
+
+`python -m evaluation.stress` measures it against a **simulated model** (0.5s per call, so it costs nothing). Each request is 2 model calls, 1 real tool run and 1 SQLite save:
+
+| Run | Workers | Sessions | Requests | Throughput | Avg latency | p95 | Errors | Sessions intact |
+|---|---|---|---|---|---|---|---|---|
+| Sequential | 1 | 20 | 20 | 1.0 req/s | 1.00s | 1.00s | 0 | 20/20 |
+| Concurrent | 100 | 100 | 500 | 84.8 req/s | 1.06s | 1.21s | 0 | 100/100 |
+
+**85× higher throughput than sequential, with per-request latency almost unchanged (1.00s → 1.06s), no errors, and every session's saved history containing exactly its own turns in order.**
+
+What this does and doesn't show: it measures the runtime's own overhead (threads, locks, SQLite writes) under load. Real-API throughput is capped by the provider's rate limits, not by this code. Full output: [`evaluation/stress_results.md`](evaluation/stress_results.md).
+
+---
+
 ## Limitations
 
 - **No streaming of tool-augmented responses.** True token-by-token streaming with tool calls requires restructuring the loop around async generators; left out to keep the architecture clear.
 - **Scanned PDFs are not supported.** `pdfplumber` extracts embedded text only. OCR is out of scope.
 - **TF-IDF is keyword-based.** Semantic similarity (embeddings) would handle paraphrased queries better, but requires an external embedding API or a local model.
-- **Single-user only.** No authentication or multi-user isolation.
+- **No authentication.** `runtime.py` keeps sessions separate, but there is no login or per-user access control.
 - **Process-scoped document cache.** Parsed documents are cached per run, keyed by path and modification time, so edited files are re-read; a restart re-parses everything.
 
 ---
@@ -440,7 +464,7 @@ pip install pytest
 python -m pytest -q
 ```
 
-15 tests run in a few seconds with a scripted fake model, so no API key or network is needed. They cover the agent loop (tool call → result → answer, duplicate-call guard, iteration cap, rollback on error, history trimming that never orphans a tool result), the tools (calculator safety, unknown tools, bad JSON, file-folder restriction, "not found" search results, cache refresh after edits), network retries, config validation and SQLite session round-trips.
+22 tests run in a few seconds with a scripted fake model, so no API key or network is needed. They cover the agent loop (tool call → result → answer, duplicate-call guard, iteration cap, rollback on error, history trimming that never orphans a tool result), the tools (calculator safety, unknown tools, bad JSON, file-folder restriction, "not found" search results, cache refresh after edits), network retries, config validation SQLite session round-trips, evaluation scoring, and parallel sessions staying separate and ordered.
 
 ### Manual checks
 

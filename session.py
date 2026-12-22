@@ -19,7 +19,7 @@ def init_db() -> None:
     Also handles migration from the old schema that did not contain
     the 'updated_at' column.
     """
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(DB_PATH, timeout=30) as conn:
         # Check whether the table already exists
         row = conn.execute(
             """
@@ -74,7 +74,7 @@ def save_session(session_id: str, messages: list[dict]) -> None:
     """
     Save or update a session.
     """
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(DB_PATH, timeout=30) as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO sessions
@@ -91,7 +91,7 @@ def load_session(session_id: str) -> list[dict] | None:
     Load a saved session.
     Returns None if the session does not exist.
     """
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(DB_PATH, timeout=30) as conn:
         row = conn.execute(
             """
             SELECT messages
@@ -118,7 +118,7 @@ def list_sessions() -> list[dict]:
     """
     Return all saved sessions sorted by most recently updated.
     """
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(DB_PATH, timeout=30) as conn:
         rows = conn.execute(
             """
             SELECT session_id, updated_at
