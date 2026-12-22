@@ -3,7 +3,7 @@
 A minimal AI agent runtime built from scratch in Python.
 No LangChain, no AutoGen, no agent frameworks of any kind.
 
-The agent holds multi-turn conversations, calls Python tools on demand, reads and searches documents, persists sessions to SQLite, and loads new capabilities from JSON files at startup — all in under 400 lines of application code.
+The agent holds multi-turn conversations, calls Python tools on demand, reads and searches documents, persists sessions to SQLite, and loads new capabilities from JSON files at startup — in about 930 lines of Python, with no agent framework.
 
 ---
 
@@ -80,7 +80,8 @@ LLM-agent-runtime/
 ├── document_search.py   TF-IDF chunked search for large documents
 ├── session.py           SQLite save/load/list for conversation history
 ├── skill_loader.py      Dynamic tool discovery from skills/*.json + *.py
-├── requirements.txt     Python dependencies
+├── requirements.txt     Python dependencies (version ranges pinned)
+├── tests/               pytest suite with a fake model (no API key needed)
 ├── .env.example         Configuration template
 ├── sample_files/        Example documents for testing
 └── skills/              Drop-in tool definitions
@@ -115,7 +116,11 @@ OPENROUTER_API_KEY=your_api_key_here
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 OPENROUTER_MODEL=openai/gpt-4.1-mini
 OPENROUTER_MAX_TOKENS=100
+# Optional: folder the agent is allowed to read documents from (default: sample_files/)
+# AGENT_FILES_DIR=/path/to/your/documents
 ```
+
+All four `OPENROUTER_*` values except `MAX_TOKENS` are required; the app stops at startup with a clear message if one is missing.
 
 Get a free API key at https://openrouter.ai.
 
@@ -366,13 +371,15 @@ Without a cap, a misbehaving model could loop indefinitely. When the cap is hit,
 | Situation | Behaviour |
 |---|---|
 | Missing `OPENROUTER_API_KEY` | Clear error at startup, process exits immediately |
-| Rate limit (429) from API | Exponential backoff: waits 1s, 2s, 4s; raises after 3 attempts |
+| Rate limit (429) or network error/timeout | Exponential backoff: waits 1s, 2s, 4s; raises after 3 attempts |
 | Model returns no content | `(msg.content or "").strip()` — never crashes on None |
 | Malformed tool JSON arguments | Error string returned to model; model explains to user |
 | Unknown tool name | Error string returned to model |
 | Tool raises an exception | Caught, returned as error string — runtime never crashes |
-| Duplicate tool call detected | Hint injected, final answer forced without tools |
+| Duplicate tool call detected | One-off system hint sent (not saved to history), final answer forced without tools |
 | Iteration cap (6) reached | Final answer forced with tools disabled |
+| Path outside the allowed folder | `access denied` — the agent can only open files in `AGENT_FILES_DIR` |
+| Search finds nothing relevant | Says no section matched, instead of returning unrelated text |
 | File not found | `read_file` / `search_document` return "Error: File not found" |
 | Empty or image-only PDF | Clear error string returned to model |
 | Unsupported file extension | Error listing supported formats |
@@ -390,12 +397,23 @@ Without a cap, a misbehaving model could loop indefinitely. When the cap is hit,
 - **Scanned PDFs are not supported.** `pdfplumber` extracts embedded text only. OCR is out of scope.
 - **TF-IDF is keyword-based.** Semantic similarity (embeddings) would handle paraphrased queries better, but requires an external embedding API or a local model.
 - **Single-user only.** No authentication or multi-user isolation.
-- **Process-scoped document cache.** The `@lru_cache` on `load_chunks` is warm only for the current run. A restart re-parses all documents.
+- **Process-scoped document cache.** Parsed documents are cached per run, keyed by path and modification time, so edited files are re-read; a restart re-parses everything.
 
 ---
 
 
 ## Testing Instructions
+
+### Automated tests
+
+```bash
+pip install pytest
+python -m pytest -q
+```
+
+15 tests run in a few seconds with a scripted fake model, so no API key or network is needed. They cover the agent loop (tool call → result → answer, duplicate-call guard, iteration cap, rollback on error, history trimming that never orphans a tool result), the tools (calculator safety, unknown tools, bad JSON, file-folder restriction, "not found" search results, cache refresh after edits), network retries, config validation and SQLite session round-trips.
+
+### Manual checks
 
 ### 1. Verify startup and tool registration
 ```bash
@@ -444,18 +462,22 @@ You: Give me a random number between 50 and 100
 ### 5. Test edge cases
 ```bash
 # Empty file
-touch empty.csv
-You: Read empty.csv
+touch sample_files/empty.csv
+You: Read sample_files/empty.csv
 # Expected: "Error: File is empty"
 
 # Unsupported type
-touch data.json
-You: Read data.json
+touch sample_files/data.json
+You: Read sample_files/data.json
 # Expected: "Error: Unsupported file type '.json'. Supported: .pdf, .csv, .xlsx, .xls"
 
 # Missing file
 You: Read does_not_exist.pdf
 # Expected: "Error: File not found"
+
+# Outside the allowed folder
+You: Read /etc/passwd
+# Expected: "Error: access denied: files must be inside .../sample_files"
 ```
 
 ---
@@ -476,7 +498,9 @@ You: Read does_not_exist.pdf
 - [x] Rollback on error
 - [x] History trimming
 - [x] Duplicate-call guard (infinite loop prevention)
-- [x] Rate-limit retries with exponential backoff
+- [x] Rate-limit and network-error retries with exponential backoff
+- [x] File access restricted to one folder
+- [x] Automated test suite (pytest, fake model)
 - [x] Clear error messages for all failure modes
 
 ---
