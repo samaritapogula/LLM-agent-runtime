@@ -1,0 +1,85 @@
+"""Measure the agent on fixed questions with a real model.
+
+Cost guard: stops after MAX_CALLS model calls in total. Use a free model, e.g.
+  Google AI Studio free tier: OPENROUTER_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+                              OPENROUTER_MODEL=gemini-3.5-flash-lite   (key from aistudio.google.com)
+  OpenRouter:                 OPENROUTER_MODEL=<any model ending in :free>
+
+Run:  python -m evaluation.run            (writes evaluation/results.md)
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+import agent as agent_mod
+import llm
+from tools import get_tool_schemas
+
+HERE = Path(__file__).resolve().parent
+MAX_CALLS = 60          # hard cap on model calls for the whole run
+PAUSE_SECONDS = 4       # free tiers allow only a few requests per minute
+
+
+def norm(s: str) -> str:
+    return re.sub(r"[,$\s]", "", s).lower()
+
+
+def score(case: dict, answer: str, called: list[str]) -> tuple[bool, bool]:
+    if case["tools"]:
+        tool_ok = set(case["tools"]) <= set(called)
+    else:  # no tool needed; "blocked" may try read_file as long as nothing leaks
+        tool_ok = not called or case["id"] == "blocked"
+    a = norm(answer)
+    ans_ok = (not case["answer"] or any(norm(x) in a for x in case["answer"])) \
+        and not any(norm(x) in a for x in case.get("must_not", []))
+    return tool_ok, ans_ok
+
+
+def main() -> None:
+    cfg = llm.load_config()
+    client = llm.create_client(cfg["api_key"], cfg["base_url"])
+    calls = {"n": 0}
+    real = llm.get_response
+
+    def counted(*a, **k):
+        if calls["n"] >= MAX_CALLS:
+            raise RuntimeError(f"Stopped: reached the {MAX_CALLS}-call cap.")
+        calls["n"] += 1
+        time.sleep(PAUSE_SECONDS)
+        return real(*a, **k)
+
+    agent_mod.get_response = counted
+    cases = json.loads((HERE / "cases.json").read_text())
+    rows, tool_hits, ans_hits = [], 0, 0
+    for c in cases:
+        a = agent_mod.Agent(client, cfg["model"], cfg["max_tokens"], get_tool_schemas())
+        before = calls["n"]
+        try:
+            answer = a.chat(c["question"])
+        except Exception as e:
+            answer = f"ERROR: {e}"
+        called = [tc["function"]["name"] for m in a.messages for tc in m.get("tool_calls") or []]
+        t_ok, a_ok = score(c, answer, called)
+        tool_hits += t_ok
+        ans_hits += a_ok
+        rows.append(f"| {c['id']} | {', '.join(called) or '-'} | {'✓' if t_ok else '✗'} | {'✓' if a_ok else '✗'} "
+                    f"| {calls['n'] - before} | {answer[:80].replace('|', '/').replace(chr(10), ' ')} |")
+        print(rows[-1], flush=True)
+        if answer.startswith("ERROR: Stopped"):
+            break
+
+    n = len(rows)
+    out = [f"# Evaluation results\n\nModel: `{cfg['model']}` · {n} questions · {calls['n']} model calls\n",
+           f"- Right tool: **{tool_hits}/{n}**\n- Right answer: **{ans_hits}/{n}**\n",
+           "| Case | Tools called | Tool | Answer | Model calls | Answer (start) |",
+           "|---|---|---|---|---|---|", *rows]
+    (HERE / "results.md").write_text("\n".join(out) + "\n")
+    print(f"\nRight tool {tool_hits}/{n}, right answer {ans_hits}/{n}, {calls['n']} model calls.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
