@@ -401,7 +401,7 @@ Measured on 11 fixed questions (`evaluation/cases.json`) with a real model, `gem
 | Right answer | **11/11** |
 | Model calls | 21 in total (1–3 per question) |
 
-The questions cover the clock, arithmetic, both CSV files, three figures from Apple's 2025 10-K (iPhone net sales $209,586M, net income, total net sales $416,161M), the dynamic random-number skill, a question that needs no tool, and an attempt to read `/etc/passwd`. Full table: [`evaluation/results.md`](evaluation/results.md).
+The questions cover the clock, arithmetic, both CSV files, three figures from Apple's 2025 10-K (iPhone net sales $209,586M, net income, total net sales $416,161M), the dynamic random-number skill, a question that needs no tool, and an attempt to read `/etc/passwd`. Full table: [`evaluation/results_gemini-3.5-flash-lite.md`](evaluation/results_gemini-3.5-flash-lite.md).
 
 Reproduce it for free (the run stops itself after 60 model calls):
 

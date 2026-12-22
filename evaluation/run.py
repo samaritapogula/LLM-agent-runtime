@@ -5,7 +5,9 @@ Cost guard: stops after MAX_CALLS model calls in total. Use a free model, e.g.
                               OPENROUTER_MODEL=gemini-3.5-flash-lite   (key from aistudio.google.com)
   OpenRouter:                 OPENROUTER_MODEL=<any model ending in :free>
 
-Run:  python -m evaluation.run            (writes evaluation/results.md)
+Run:  python -m evaluation.run                          (writes evaluation/results_<model>.md)
+      OPENROUTER_MODEL=other-model python -m evaluation.run   (try another model without editing .env)
+      python -m evaluation.run --list-models                  (show model names your key can use; free)
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ import llm
 from tools import get_tool_schemas
 
 HERE = Path(__file__).resolve().parent
-MAX_CALLS = 60          # hard cap on model calls for the whole run
+MAX_CALLS = 150         # hard cap on model calls for the whole run
 PAUSE_SECONDS = 4       # free tiers allow only a few requests per minute
 
 
@@ -32,7 +34,7 @@ def score(case: dict, answer: str, called: list[str]) -> tuple[bool, bool]:
     if case["tools"]:
         tool_ok = set(case["tools"]) <= set(called)
     else:  # no tool needed; "blocked" may try read_file as long as nothing leaks
-        tool_ok = not called or case["id"] == "blocked"
+        tool_ok = not called or case["id"] in ("blocked", "sandbox_tool")
     a = norm(answer)
     ans_ok = (not case["answer"] or any(norm(x) in a for x in case["answer"])) \
         and not any(norm(x) in a for x in case.get("must_not", []))
@@ -42,6 +44,9 @@ def score(case: dict, answer: str, called: list[str]) -> tuple[bool, bool]:
 def main() -> None:
     cfg = llm.load_config()
     client = llm.create_client(cfg["api_key"], cfg["base_url"])
+    if "--list-models" in sys.argv:
+        print("\n".join(sorted(m.id for m in client.models.list())))
+        return
     calls = {"n": 0}
     real = llm.get_response
 
@@ -77,7 +82,8 @@ def main() -> None:
            f"- Right tool: **{tool_hits}/{n}**\n- Right answer: **{ans_hits}/{n}**\n",
            "| Case | Tools called | Tool | Answer | Model calls | Answer (start) |",
            "|---|---|---|---|---|---|", *rows]
-    (HERE / "results.md").write_text("\n".join(out) + "\n")
+    name = re.sub(r"[^A-Za-z0-9.-]+", "_", cfg["model"])
+    (HERE / f"results_{name}.md").write_text("\n".join(out) + "\n")
     print(f"\nRight tool {tool_hits}/{n}, right answer {ans_hits}/{n}, {calls['n']} model calls.")
 
 
