@@ -1,4 +1,4 @@
-"""Stress test the concurrent runtime against a simulated model (costs nothing).
+"""Load-test the concurrent runtime against a mock LLM (costs nothing).
 
 The fake model waits LATENCY seconds per call, asks for one calculator tool call,
 then answers, so each request is 2 model calls + 1 real tool run + 1 SQLite save.
@@ -86,7 +86,7 @@ def main() -> None:
         rows.append(f"| {name} | {w} | {r['sessions']} | {r['requests']} | {r['wall']:.1f}s | "
                     f"{r['rps']:.1f} req/s | {r['avg']:.2f}s | {r['p95']:.2f}s | {r['errors']} | "
                     f"{r['intact']}/{r['sessions']} |")
-    text = (f"# Stress test (simulated model)\n\nSimulated model latency {LATENCY}s per call, "
+    text = (f"# Load test (mock LLM, 0.5s latency)\n\nSimulated model latency {LATENCY}s per call, "
             f"2 calls + 1 tool run + 1 SQLite save per request.\n\n" + "\n".join(rows) +
             f"\n\n**Speedup: {speedup:.0f}× throughput vs sequential.** "
             "Avg latency includes time waiting behind earlier requests of the same session.\n")

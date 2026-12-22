@@ -421,9 +421,9 @@ The first run surfaced a real compatibility bug: Gemini 3 attaches a "thought si
 
 ---
 
-## Concurrent Runtime and Stress Test
+## Concurrent Runtime and Load Testing
 
-`runtime.py` serves many sessions at once from a thread pool. Each session has its own agent and history; requests for different sessions run in parallel, requests for the same session run one at a time in order (a per-session lock), and every finished turn is saved to SQLite.
+`runtime.py` serves many sessions at once from a thread pool. Each session has its own agent and history. Requests for different sessions run in parallel; requests for the same session run one at a time, in order (a per-session lock), so a history is never written by two threads at once. Every finished turn is saved to SQLite.
 
 ```python
 from runtime import Runtime
@@ -431,16 +431,34 @@ rt = Runtime(client, model, workers=32)
 reply = rt.submit("alice", "What is 6 * 7?").result()
 ```
 
-`python -m evaluation.stress` measures it against a **simulated model** (0.5s per call, so it costs nothing). Each request is 2 model calls, 1 real tool run and 1 SQLite save:
+### Methodology: load testing with a mock LLM
+
+The load test (`python -m evaluation.stress`) replaces the model API with a **mock LLM that responds after a fixed 0.5s delay**, the same technique used to load-test any backend that depends on a slow external service. Everything else is the real system: the thread pool, the per-session locks, the agent loop, real tool execution and real SQLite writes. Each request makes 2 model calls, runs 1 tool and saves the session once.
+
+A mock is the right tool for this question because:
+
+- **It isolates the runtime.** The test measures this code's own overhead and correctness under load, not the provider's network or queue.
+- **It is reproducible.** A fixed delay gives the same numbers on every run; real API latency varies from minute to minute.
+- **It is free and safe.** 500 real requests would be ~1,000 paid calls and would hit provider rate limits long before testing the runtime.
+
+Answer quality with a real model is measured separately, in the [Evaluation](#evaluation) section.
+
+### Results
 
 | Run | Workers | Sessions | Requests | Throughput | Avg latency | p95 | Errors | Sessions intact |
 |---|---|---|---|---|---|---|---|---|
 | Sequential | 1 | 20 | 20 | 1.0 req/s | 1.00s | 1.00s | 0 | 20/20 |
 | Concurrent | 100 | 100 | 500 | 84.8 req/s | 1.06s | 1.21s | 0 | 100/100 |
 
-**85× higher throughput than sequential, with per-request latency almost unchanged (1.00s → 1.06s), no errors, and every session's saved history containing exactly its own turns in order.**
+- **85× higher throughput** than sequential execution.
+- **Latency stays flat under load:** 1.00s → 1.06s average, so the runtime adds about 0.06s per request at 100 concurrent sessions.
+- **0 errors and 0 cross-session leaks:** every saved history contains exactly its own turns, in order (also checked by `tests/test_runtime.py`).
 
-What this does and doesn't show: it measures the runtime's own overhead (threads, locks, SQLite writes) under load. Real-API throughput is capped by the provider's rate limits, not by this code. Full output: [`evaluation/stress_results.md`](evaluation/stress_results.md).
+### Running against a real provider
+
+In production, throughput is set by the provider's rate limits rather than by the runtime, so the pool size is a setting (`workers=`) to match your quota. Rate-limit errors, timeouts and dropped connections are retried with exponential backoff (`llm.py`), and a failed turn rolls back cleanly without corrupting the session.
+
+Full output: [`evaluation/stress_results.md`](evaluation/stress_results.md).
 
 ---
 

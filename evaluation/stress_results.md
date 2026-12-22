@@ -1,6 +1,6 @@
-# Stress test (simulated model)
+# Load test (mock LLM, 0.5s latency)
 
-Simulated model latency 0.5s per call, 2 calls + 1 tool run + 1 SQLite save per request.
+Mock LLM latency 0.5s per call, 2 calls + 1 tool run + 1 SQLite save per request.
 
 | Run | Workers | Sessions | Requests | Wall time | Throughput | Avg latency | p95 latency | Errors | Sessions intact |
 |---|---|---|---|---|---|---|---|---|---|
