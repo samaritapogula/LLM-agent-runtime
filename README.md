@@ -391,6 +391,35 @@ Without a cap, a misbehaving model could loop indefinitely. When the cap is hit,
 
 ---
 
+## Evaluation
+
+Measured on 11 fixed questions (`evaluation/cases.json`) with a real model, `gemini-3.5-flash-lite` on Google AI Studio's free tier:
+
+| Metric | Result |
+|---|---|
+| Right tool chosen | **11/11** |
+| Right answer | **11/11** |
+| Model calls | 21 in total (1–3 per question) |
+
+The questions cover the clock, arithmetic, both CSV files, three figures from Apple's 2025 10-K (iPhone net sales $209,586M, net income, total net sales $416,161M), the dynamic random-number skill, a question that needs no tool, and an attempt to read `/etc/passwd`. Full table: [`evaluation/results.md`](evaluation/results.md).
+
+Reproduce it for free (the run stops itself after 60 model calls):
+
+```bash
+# .env
+OPENROUTER_API_KEY=<Google AI Studio key>
+OPENROUTER_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+OPENROUTER_MODEL=gemini-3.5-flash-lite
+
+python -m evaluation.run
+```
+
+The first run surfaced a real compatibility bug: Gemini 3 attaches a "thought signature" to each tool call and rejects the next request if it is not sent back. The agent now returns tool calls unchanged, which also keeps it working with OpenAI models.
+
+**Scope:** 11 questions on one model is a smoke test, not a benchmark. Next steps: a larger set with paraphrased and multi-step questions, and the same set on a second model.
+
+---
+
 ## Limitations
 
 - **No streaming of tool-augmented responses.** True token-by-token streaming with tool calls requires restructuring the loop around async generators; left out to keep the architecture clear.
