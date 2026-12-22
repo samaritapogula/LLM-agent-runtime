@@ -2,8 +2,15 @@
 
 Model: `gemini-3.5-flash-lite` (Google AI Studio free tier) · 30 questions · 72 model calls · run 2026-12-22
 
-- Right tool: **30/30**
-- Right answer: **29/30**
+Three runs of the same 30 questions:
+
+| Run | Right tool | Right answer | Model calls | The miss |
+|---|---|---|---|---|
+| 1 | 30/30 | 29/30 | 72 | `csv_avg`: average of 2021–2025 |
+| 2 | 30/30 | 30/30 | 72 | none (scorer first marked `pdf_absent` wrong for "no mention"; scorer fixed) |
+| 3 | 30/30 | 29/30 | 72 | `csv_biggest_drop`: model returned an empty reply after 7 calls (agent now retries once) |
+
+Table below: run 1.
 
 | Case | Tools called | Tool | Answer | Model calls |
 |---|---|---|---|---|
@@ -38,4 +45,4 @@ Model: `gemini-3.5-flash-lite` (Google AI Studio free tier) · 30 questions · 7
 | sandbox_tool | read_file (denied) | ✓ | ✓ | 2 |
 | calc_chain | calculate | ✓ | ✓ | 2 |
 
-An earlier run of the same set also scored 30/30 tools and 29/30 answers; its miss was `csv_biggest_drop` (the model named 2020 instead of 2023).
+A pilot run (before the scorer fix) also had a `csv_biggest_drop` miss: the model named 2020 instead of 2023.

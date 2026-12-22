@@ -107,3 +107,10 @@ def test_tool_call_extra_fields_are_sent_back(monkeypatch):
     new_agent().chat("time?")
     assistant = next(m for m in sent[1]["messages"] if m.get("tool_calls"))
     assert assistant["tool_calls"][0]["extra_content"] == {"google": {"thought_signature": "sig"}}
+
+
+def test_empty_answer_after_tools_is_retried(monkeypatch):
+    sent = script(monkeypatch, [tools_reply(call(1, "calculate", '{"expression": "1+1"}')),
+                                text(""), text("It is 2.")])
+    assert new_agent().chat("1+1?") == "It is 2."
+    assert sent[-1]["tools"] is None

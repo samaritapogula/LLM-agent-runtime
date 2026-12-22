@@ -24,3 +24,6 @@ sessions.db
 
 .vscode/
 .idea/
+# evaluation outputs written by each run
+evaluation/results_*.md
+evaluation/answers_*.json

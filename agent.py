@@ -72,6 +72,12 @@ class Agent:
 
             tool_calls = getattr(response_msg, "tool_calls", None)
             if not tool_calls:
+                if iteration and not (response_msg.content or "").strip():
+                    # Some models return an empty reply after many tool calls; ask once more.
+                    logger.info("Empty answer after tool use. Asking again without tools.")
+                    response_msg = get_response(
+                        self.client, self.model, self.messages, self.max_tokens, tools=None
+                    )
                 return self._finish(response_msg)
 
             # Split into new vs duplicate calls

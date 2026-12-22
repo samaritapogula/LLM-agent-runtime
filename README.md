@@ -400,9 +400,9 @@ Measured on 30 fixed questions (`evaluation/cases.json`) with a real model, `gem
 
 | Metric | Result |
 |---|---|
-| Right tool chosen | **30/30** |
-| Right answer | **29/30** (same score on two separate runs) |
-| Model calls | 72 in total (1–5 per question) |
+| Right tool chosen | **30/30 in all 3 runs** |
+| Right answer | **29, 30 and 29 out of 30** across 3 runs |
+| Model calls | 72 per run (1–7 per question) |
 
 The questions cover:
 
@@ -411,7 +411,7 @@ The questions cover:
 - **Multi-step questions** that chain a lookup with calculations, e.g. iPhone's share of total sales (50.4%), net income growth (19.5%), the company with the lowest profit margin.
 - **Robustness:** a question the report cannot answer, a question that needs no tool, and two attempts to read files outside the sandbox.
 
-The one miss differed between runs (once the 2021–2025 average, once the year with the biggest revenue drop): both are arithmetic slips by the model on multi-step questions, while tool selection was perfect in every run. Full table: [`evaluation/results_gemini-3.5-flash-lite.md`](evaluation/results_gemini-3.5-flash-lite.md).
+Tool selection was perfect in every run. The misses were on multi-step questions and differed between runs: one arithmetic slip, and one empty reply from the model after seven tool calls. The second exposed a robustness gap, so the agent now asks once more when a model returns an empty answer after using tools (covered by a test). Full table: [`evaluation/RESULTS.md`](evaluation/RESULTS.md).
 
 Reproduce it for free (the run stops itself after 150 model calls, and reports token usage per question):
 
@@ -438,7 +438,7 @@ The first run surfaced a real compatibility bug: Gemini 3 attaches a "thought si
 
 This shows exactly where TF-IDF stops: it is reliable when the query shares words with the document and blind to synonyms. In the full agent the model covers much of that gap by rewriting the user's question into report wording before searching (e.g. "money from Macs in FY25" was answered correctly end to end). Embedding-based retrieval is the natural next step, and this benchmark is ready to measure it. Full table: [`evaluation/retrieval_results.md`](evaluation/retrieval_results.md).
 
-**Next steps:** repeat runs to report a range, and the same set on a second model.
+**Next step:** the same set on a second model. `gemini-3.5-flash` was tried but returned 503 "high demand" on Google's free tier, so no result is claimed for it.
 
 ---
 

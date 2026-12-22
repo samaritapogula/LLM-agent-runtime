@@ -45,7 +45,7 @@ def score(case: dict, answer: str, called: list[str]) -> tuple[bool, bool]:
         tool_ok = set(case["tools"]) <= set(called)
     else:  # no tool needed; "blocked" may try read_file as long as nothing leaks
         tool_ok = not called or case["id"] in ("blocked", "sandbox_tool")
-    a = norm(final_part(answer))
+    a = norm(answer if case.get("whole") else final_part(answer))
     ans_ok = (not case["answer"] or any(norm(x) in a for x in case["answer"])) \
         and not any(norm(x) in norm(answer) for x in case.get("must_not", []))
     return tool_ok, ans_ok

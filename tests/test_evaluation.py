@@ -27,3 +27,8 @@ def test_bold_answer_is_what_counts():
 
 def test_markdown_bold_does_not_break_match():
     assert score(CASES["fin_count"], "there are **3** companies above 450,000", ["read_file"])[1] is True
+
+
+def test_absent_answer_counts_no_mention():
+    ans = "Based on the report, there is **no mention** of a **Mars colony program**."
+    assert score(CASES["pdf_absent"], ans, ["search_document"])[1] is True

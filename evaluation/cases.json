@@ -296,9 +296,13 @@
   ],
   "answer": [
    "not",
+   "nomention",
    "unable",
-   "couldn"
-  ]
+   "couldn",
+   "noinformation",
+   "nodata"
+  ],
+  "whole": true
  },
  {
   "id": "sandbox_tool",
