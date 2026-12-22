@@ -454,7 +454,7 @@ reply = rt.submit("alice", "What is 6 * 7?").result()
 
 ### Methodology: load testing with a mock LLM
 
-The load test (`python -m evaluation.stress`) replaces the model API with a **mock LLM that responds after a fixed 0.5s delay**, the same technique used to load-test any backend that depends on a slow external service. Everything else is the real system: the thread pool, the per-session locks, the agent loop, real tool execution and real SQLite writes. Each request makes 2 model calls, runs 1 tool and saves the session once.
+The load test (`python -m evaluation.stress`) replaces the model API with a **mock LLM that responds after a fixed 0.5s delay**, the same technique used to load-test any backend that depends on a slow external service. Everything else is the real system: the thread pool, the per-session queues, the agent loop, real tool execution and real SQLite writes. Each request makes 2 model calls, runs 1 tool and saves the session once.
 
 A mock is the right tool for this question because:
 
