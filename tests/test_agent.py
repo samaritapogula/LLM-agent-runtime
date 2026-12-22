@@ -94,3 +94,16 @@ def test_trim_never_starts_with_tool_message(monkeypatch):
     assert a.messages[0]["role"] == "system"
     assert a.messages[1]["role"] != "tool"
     assert len(a.messages) - 1 <= agent_mod.MAX_HISTORY_TURNS * 2
+
+
+def test_tool_call_extra_fields_are_sent_back(monkeypatch):
+    from openai.types.chat import ChatCompletionMessageToolCall
+    tc = ChatCompletionMessageToolCall.model_validate({
+        "id": "c1", "type": "function",
+        "function": {"name": "get_current_time", "arguments": "{}"},
+        "extra_content": {"google": {"thought_signature": "sig"}},
+    })
+    sent = script(monkeypatch, [tools_reply(tc), text("ok")])
+    new_agent().chat("time?")
+    assistant = next(m for m in sent[1]["messages"] if m.get("tool_calls"))
+    assert assistant["tool_calls"][0]["extra_content"] == {"google": {"thought_signature": "sig"}}

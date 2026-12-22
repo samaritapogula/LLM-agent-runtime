@@ -28,6 +28,16 @@ MAX_HISTORY_TURNS = 20
 MAX_TOOL_ITERATIONS = 6
 
 
+def _as_dict(tc) -> dict:
+    if hasattr(tc, "model_dump"):
+        return tc.model_dump(exclude_none=True)
+    return {
+        "id": tc.id,
+        "type": tc.type,
+        "function": {"name": tc.function.name, "arguments": tc.function.arguments},
+    }
+
+
 class Agent:
     def __init__(self, client, model, max_tokens=800, tools=None, messages=None):
         self.client = client
@@ -111,17 +121,9 @@ class Agent:
         self.messages.append({
             "role": "assistant",
             "content": response_msg.content,
-            "tool_calls": [
-                {
-                    "id": tc.id,
-                    "type": tc.type,
-                    "function": {
-                        "name": tc.function.name,
-                        "arguments": tc.function.arguments,
-                    },
-                }
-                for tc in calls
-            ],
+            # Send calls back unchanged: some providers (Gemini 3) attach extra fields
+            # such as thought signatures and reject the next request without them.
+            "tool_calls": [_as_dict(tc) for tc in calls],
         })
 
         for tc in calls:

@@ -61,7 +61,7 @@ def get_response(
             logger.warning("%s. Retrying in %ds…", type(e).__name__, wait)
             time.sleep(wait)
         except APIStatusError as e:
-            logger.error("API error %s: %s", e.status_code, e.message)
+            logger.error("API error %s: %s", e.status_code, e.response.text[:500])
             raise
 
     raise RuntimeError(f"Model call failed after {retries} retries.")
