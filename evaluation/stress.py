@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import agent
 import session
 from runtime import Runtime
 
@@ -44,30 +45,43 @@ class FakeModel:
 
 def run(workers: int, n_requests: int, n_sessions: int) -> dict:
     rt = Runtime(FakeModel(), "fake", workers=workers)
-    latencies, errors = [], 0
+    errors, service = 0, []
+    chat = agent.Agent.chat
 
-    def timed(sid, text):
-        t = time.perf_counter()
-        rt._handle(sid, text)
-        return time.perf_counter() - t
+    def timed_chat(self, text):  # processing time of one turn, excluding queueing
+        t0 = time.perf_counter()
+        try:
+            return chat(self, text)
+        finally:
+            service.append(time.perf_counter() - t0)
+
+    agent.Agent.chat = timed_chat
 
     start = time.perf_counter()
-    futures = [rt.pool.submit(timed, f"s{i % n_sessions}", f"question {i}") for i in range(n_requests)]
+    futures = []
+    for i in range(n_requests):
+        f = rt.submit(f"s{i % n_sessions}", f"question {i}")
+        f.add_done_callback(lambda f, t0=time.perf_counter(): setattr(f, "elapsed", time.perf_counter() - t0))
+        futures.append(f)
     for f in futures:
         try:
-            latencies.append(f.result())
+            f.result()
         except Exception:
             errors += 1
+    # end-to-end latency per request, including waiting behind earlier turns of its session
+    latencies = [getattr(f, "elapsed", 0.0) for f in futures]
     wall = time.perf_counter() - start
     rt.close()
+    agent.Agent.chat = chat
     # Integrity: every session saved exactly its own turns, in order.
     per = n_requests // n_sessions
     intact = sum(
         sum(m["role"] == "user" for m in (session.load_session(f"s{i}") or [])) == per
         for i in range(n_sessions)
     )
-    return {"wall": wall, "rps": n_requests / wall, "avg": statistics.mean(latencies),
-            "p95": sorted(latencies)[int(0.95 * len(latencies)) - 1], "errors": errors,
+    p95 = lambda xs: sorted(xs)[int(0.95 * len(xs)) - 1]
+    return {"wall": wall, "rps": n_requests / wall, "svc": statistics.mean(service), "svc95": p95(service),
+            "e2e": statistics.mean(latencies), "errors": errors,
             "intact": intact, "sessions": n_sessions, "requests": n_requests}
 
 
@@ -79,17 +93,18 @@ def main() -> None:
         con = run(workers=SESSIONS, n_requests=REQUESTS, n_sessions=SESSIONS)
     speedup = con["rps"] / seq["rps"]
     rows = [
-        "| Run | Workers | Sessions | Requests | Wall time | Throughput | Avg latency | p95 latency | Errors | Sessions intact |",
+        "| Run | Workers | Sessions | Requests | Wall time | Throughput | Processing time avg / p95 | End-to-end avg | Errors | Sessions intact |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for name, w, r in (("Sequential", 1, seq), ("Concurrent", SESSIONS, con)):
         rows.append(f"| {name} | {w} | {r['sessions']} | {r['requests']} | {r['wall']:.1f}s | "
-                    f"{r['rps']:.1f} req/s | {r['avg']:.2f}s | {r['p95']:.2f}s | {r['errors']} | "
+                    f"{r['rps']:.1f} req/s | {r['svc']:.2f}s / {r['svc95']:.2f}s | {r['e2e']:.2f}s | {r['errors']} | "
                     f"{r['intact']}/{r['sessions']} |")
     text = (f"# Load test (mock LLM, 0.5s latency)\n\nSimulated model latency {LATENCY}s per call, "
             f"2 calls + 1 tool run + 1 SQLite save per request.\n\n" + "\n".join(rows) +
             f"\n\n**Speedup: {speedup:.0f}× throughput vs sequential.** "
-            "Avg latency includes time waiting behind earlier requests of the same session.\n")
+            "Processing time is one turn's own work; end-to-end adds time queued behind "
+            "earlier turns (all requests are submitted at once, 5 per session in the concurrent run).\n")
     (HERE / "stress_results.md").write_text(text)
     print(text)
 

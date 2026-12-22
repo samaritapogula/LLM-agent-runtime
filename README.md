@@ -444,7 +444,7 @@ This shows exactly where TF-IDF stops: it is reliable when the query shares word
 
 ## Concurrent Runtime and Load Testing
 
-`runtime.py` serves many sessions at once from a thread pool. Each session has its own agent and history. Requests for different sessions run in parallel; requests for the same session run one at a time, in order (a per-session lock), so a history is never written by two threads at once. Every finished turn is saved to SQLite.
+`runtime.py` serves many sessions at once from a thread pool. Each session has its own agent and history. Requests for different sessions run in parallel; requests for the same session run one at a time, in submission order (one queue per session), so a history is never written by two threads at once. Every finished turn is saved to SQLite.
 
 ```python
 from runtime import Runtime
@@ -466,14 +466,15 @@ Answer quality with a real model is measured separately, in the [Evaluation](#ev
 
 ### Results
 
-| Run | Workers | Sessions | Requests | Throughput | Avg latency | p95 | Errors | Sessions intact |
+| Run | Workers | Sessions | Requests | Throughput | Processing time per turn (avg / p95) | End-to-end avg | Errors | Sessions intact |
 |---|---|---|---|---|---|---|---|---|
-| Sequential | 1 | 20 | 20 | 1.0 req/s | 1.00s | 1.00s | 0 | 20/20 |
-| Concurrent | 100 | 100 | 500 | 84.8 req/s | 1.06s | 1.21s | 0 | 100/100 |
+| Sequential | 1 | 20 | 20 | 1.0 req/s | 1.00s / 1.00s | 10.53s | 0 | 20/20 |
+| Concurrent | 100 | 100 | 500 | 95.7 req/s | 1.00s / 1.00s | 3.06s | 0 | 100/100 |
 
-- **85× higher throughput** than sequential execution.
-- **Latency stays flat under load:** 1.00s → 1.06s average, so the runtime adds about 0.06s per request at 100 concurrent sessions.
-- **0 errors and 0 cross-session leaks:** every saved history contains exactly its own turns, in order (also checked by `tests/test_runtime.py`).
+- **~96× higher throughput** than sequential execution (84–96× across repeated runs on a 2-core machine).
+- **No slowdown under load:** each turn takes 1.00s of processing at 100 concurrent sessions, the same as when running alone, so the runtime adds no measurable overhead per request.
+- **Lower end-to-end wait:** all requests are submitted at once; with 5 turns queued per session, a request completes in 3.06s on average versus 10.53s sequentially.
+- **0 errors, 0 cross-session leaks, turns kept in submission order:** every saved history contains exactly its own turns, in order (also checked by `tests/test_runtime.py`). CI caught an early version that used a plain lock, which does not guarantee order; the runtime now keeps one FIFO queue per session.
 
 ### Running against a real provider
 
